@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+if [[ $# != 2 && $# != 3 ]]; then
+  echo "Usage: $0 add QUEUE IPPS_URI | remove QUEUE" >&2
+  exit 2
+fi
+(( EUID == 0 )) || { echo "Run this script as root" >&2; exit 2; }
+unset CUPS_SERVER IPP_PORT
+mode=$1 queue=$2
+[[ $queue =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 2
+exec 9>/run/secure-linux-printing-queue.lock
+flock -x 9
+server=/run/cups/cups.sock
+lpstat -h "$server" -r >/dev/null
+queues=$(lpstat -h "$server" -v)
+current=$(awk -v queue="$queue" '$1=="device" && $2=="for" && $3==queue":" {print $4}' <<< "$queues")
+case $mode:$# in
+  add:3)
+    uri=$3
+    [[ $uri =~ ^ipps://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]{1,5})?/[A-Za-z0-9_/-]+$ ]] || exit 2
+    [[ -z $current ]] || { echo "Queue already exists. Use a new name." >&2; exit 1; }
+    ipptool -T 10 -tv "$uri" get-printer-attributes.test
+    cleanup() {
+      if (( $? != 0 )); then
+        lpadmin -h "$server" -x "$queue" || echo "Inspect the queue and remove it manually if needed." >&2
+      fi
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    lpadmin -h "$server" -p "$queue" -E -v "$uri" -m everywhere -o printer-is-shared=false
+    lpstat -h "$server" -v "$queue" | grep -Fx "device for $queue: $uri"
+    trap - EXIT
+    ;;
+  remove:2)
+    [[ -n $current ]] || exit 0
+    jobs=$(lpstat -h "$server" -o "$queue")
+    [[ -z $jobs ]] || { echo "Drain the queue before removing it." >&2; exit 1; }
+    cupsreject -h "$server" "$queue"
+    jobs=$(lpstat -h "$server" -o "$queue")
+    if [[ -n $jobs ]]; then
+      cupsaccept -h "$server" "$queue"
+      echo "Drain the queue before removing it." >&2
+      exit 1
+    fi
+    lpadmin -h "$server" -x "$queue"
+    ;;
+  *) exit 2 ;;
+esac

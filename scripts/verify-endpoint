@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# != 5 ]]; then
+  echo "Usage: $0 CA_PEM dns|ip HOST PORT /ipp/PATH" >&2
+  exit 2
+fi
+ca=$1 kind=$2 host=$3 port=$4 path=$5
+[[ -r $ca && $port =~ ^[0-9]{1,5}$ && $path =~ ^/[A-Za-z0-9_/-]+$ ]] || exit 2
+(( 10#$port >= 1 && 10#$port <= 65535 )) || exit 2
+authority=$host
+case $kind in
+  dns)
+    [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || exit 2
+    verify=(-servername "$host" -verify_hostname "$host")
+    ;;
+  ip)
+    [[ $host =~ ^[0-9a-fA-F:.]+$ ]] || exit 2
+    verify=(-verify_ip "$host")
+    if [[ $host == *:* ]]; then authority="[$host]"; fi
+    ;;
+  *) exit 2 ;;
+esac
+timeout 12 openssl s_client -connect "$authority:$port" -CAfile "$ca" \
+  -no-CApath -no-CAstore "${verify[@]}" -verify_return_error -brief </dev/null
+ipptool -T 10 -tv "ipps://$authority:$port$path" get-printer-attributes.test

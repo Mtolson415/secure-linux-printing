@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+mode=${1:-}
+case "$mode:$#" in
+  root:2|issue:5) ;;
+  *) echo "Usage: $0 root NEW_CA_DIR | issue CA_DIR NEW_LEAF_DIR dns|ip IDENTITY" >&2; exit 2 ;;
+esac
+ca=$2
+out=$ca
+if [[ $mode == issue ]]; then
+  out=$3
+  kind=$4
+  identity=$5
+  case $kind in
+    dns) [[ $identity =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] ;;
+    ip) [[ $identity =~ ^[0-9a-fA-F:.]+$ ]] ;;
+    *) exit 2 ;;
+  esac || { echo "Invalid certificate identity" >&2; exit 2; }
+fi
+mkdir -m 700 -- "$out"
+trap 'status=$?; if (( status )); then rm -f -- "$out"/{root.key,root.crt,printer.key,printer.csr,printer.crt,printer.p12,leaf.cnf}; rmdir -- "$out"; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ $mode == root ]]; then
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp521r1 -aes-256-cbc -out "$out/root.key"
+  openssl req -new -x509 -key "$out/root.key" -sha512 -days 1825 \
+    -subj '/CN=Dedicated Printing Root' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$out/root.crt"
+  openssl x509 -in "$out/root.crt" -noout -fingerprint -sha256
+else
+  san=DNS
+  verify=(-verify_hostname "$identity")
+  if [[ $kind == ip ]]; then
+    san=IP
+    verify=(-verify_ip "$identity")
+  fi
+  cat > "$out/leaf.cnf" <<CONFIG
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=$san:$identity
+CONFIG
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp521r1 -aes-256-cbc -out "$out/printer.key"
+  openssl req -new -key "$out/printer.key" -sha512 -subj '/CN=Managed Printer' -out "$out/printer.csr"
+  serial=$(openssl rand -hex 16)
+  openssl x509 -req -in "$out/printer.csr" -CA "$ca/root.crt" -CAkey "$ca/root.key" \
+    -set_serial "0x$serial" -days 365 -sha512 -extfile "$out/leaf.cnf" -out "$out/printer.crt"
+  openssl verify -no-CApath -no-CAstore -purpose sslserver -CAfile "$ca/root.crt" "${verify[@]}" "$out/printer.crt"
+  openssl pkcs12 -export -in "$out/printer.crt" -inkey "$out/printer.key" \
+    -certfile "$ca/root.crt" -out "$out/printer.p12"
+  openssl pkcs12 -in "$out/printer.p12" -noout
+fi
