@@ -1,6 +1,16 @@
-# Secure Linux printing
+# Secure Linux Printing
 
-A reproducible runbook for a Linux host running CUPS with a local queue that sends jobs to a network printer over authenticated IPPS. The reference device is an Epson EcoTank ET-8500. The Linux host spools the jobs and makes the outbound IPPS connection. The runbook leaves the queue unshared. LAN client sharing and remote access are separate deployment stages.
+Configure CUPS to verify a network printer’s identity before sending a job over IPPS. The reference deployment printed a physical page from Fedora to an Epson EcoTank ET-8500.
+
+```mermaid
+flowchart LR
+  A[Local application] --> B[Unshared CUPS queue]
+  B -->|IPPS with certificate verification| C[Epson ET-8500]
+```
+
+The Linux host spools jobs and initiates the connection. LAN sharing and remote printing are separate deployment stages.
+
+[Case study](docs/case-study.md) · [Repeat the deployment](#repeat-the-deployment) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Deployment record
 
@@ -21,3 +31,7 @@ A reproducible runbook for a Linux host running CUPS with a local queue that sen
 See the [sanitized Fedora case study](docs/case-study.md) and the [untested roadmap](docs/roadmap.md). Addresses and names in examples are placeholders. Keep private keys, bundles, passwords, exported settings, job files, and raw logs outside the repository.
 
 Licensed under the [MIT License](LICENSE).
+
+---
+
+[Michael Tolson](https://github.com/Mtolson415) · [Portfolio](https://miketolson.com/)
